@@ -11,3 +11,5 @@ docs/report.md
 .claude/
 AGENTS.md
 *_view.xlsx
+!LargeST_view.xlsx
+!PEMS0x_view.xlsx
