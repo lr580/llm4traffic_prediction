@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llm-tfp"
+version = "0.1.0"
+description = "Traffic forecasting results, paper metadata and comparison tables"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "pandas>=2.0"]
+
+[project.optional-dependencies]
+excel = ["openpyxl>=3.1"]
+zotero = ["requests>=2.28"]
+research = ["h5py>=3.8", "matplotlib>=3.7", "openai>=1", "scipy>=1.10", "torch>=2.0", "tqdm>=4.65"]
+
+[tool.setuptools]
+packages = ["llm_tfp", "llm_tfp.baselines", "llm_tfp.common", "llm_tfp.datasets", "llm_tfp.metrics"]
+package-dir = {"llm_tfp" = "utils"}
+include-package-data = false
+
+[tool.setuptools.package-data]
+"llm_tfp.baselines" = ["baselineResults.csv", "citations.json", "papers.json", "ccfA.json", "ccfB.json"]

@@ -1,5 +1,5 @@
 import datetime
-from utils.common import date2str
+from ..common import date2str
 class TimeCalc():
     def __init__(self, startTime:datetime.datetime, granularity:datetime.timedelta):
         self.startTime = startTime

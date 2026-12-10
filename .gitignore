@@ -13,3 +13,7 @@ AGENTS.md
 *_view.xlsx
 !LargeST_view.xlsx
 !PEMS0x_view.xlsx
+# Python 库构建产物
+build/
+dist/
+*.egg-info/

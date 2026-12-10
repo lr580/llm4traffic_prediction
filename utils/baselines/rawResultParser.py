@@ -1,5 +1,5 @@
 from .results import Result, Results
-from ..datasets.data import EvaluateResult
+from ..evaluation import EvaluateResult
 import csv
 from io import StringIO
 import re

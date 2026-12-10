@@ -8,6 +8,7 @@ from ..metrics import evaluate_average, plot_time_series, ndarray2plot, plot_gro
 from datetime import datetime, timedelta
 import pandas as pd
 from typing import Optional
+from ..evaluation import EvaluateResult
 @dataclass
 class SingleInput:
     '''包含了构成 propmt 所需的必要数据信息'''
@@ -29,25 +30,6 @@ class SingleInput:
             self.X = np.array(self.X, dtype=np.float32)
         if isinstance(self.time, str):
             self.time = str2date(self.time)
-
-@dataclass
-class EvaluateResult:
-    mae : float
-    '''Mean Absolute Error (MAE)'''
-    
-    mape: float
-    '''Mean Absolute Percentage Error (MAPE)'''
-    
-    rmse: float
-    '''Root Mean Squared Error (RMSE) '''
-    
-    def get(self, metric):
-        return getattr(self, metric)
-
-    @staticmethod
-    def from_predictions(y_pred, y_true, verbose: bool = False) -> 'EvaluateResult':
-        mae, mape, rmse = evaluate_average(y_pred, y_true, verbose=verbose)
-        return EvaluateResult(mae=mae, mape=mape, rmse=rmse)
 
 @dataclass
 class SingleData:

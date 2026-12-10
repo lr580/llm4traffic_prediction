@@ -2,7 +2,7 @@
 出表用法参见 main.py；筛选、视图等示例参见 unittest/baselineResults_test.py 和 baselineResults_test2.py'''
 from __future__ import annotations
 from dataclasses import dataclass, asdict, field
-from ..datasets.data import EvaluateResult
+from ..evaluation import EvaluateResult
 from ..common import pdDataFrame2str, bold_column_min_in_latex_table
 from typing import List
 from copy import deepcopy
@@ -182,7 +182,7 @@ class Results:
                 'evaluateResult': evaluate_result,
                 'source': row['source'],
                 "tags": row['tags'],
-                'horizon': int(row['horizon']) if not pd.isna(row['horizon']) else -1
+                'horizon': int(row['horizon']) if not pd.isna(row['horizon']) and row['horizon'] != '' else -1
             }
             results.append(Result(**baseline_data))
         return Results(results=results)

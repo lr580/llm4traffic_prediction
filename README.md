@@ -6,6 +6,25 @@
 
 > 版权所有，如您需要使用本项目(如使用本文档提供的实验结果数据)，请标记出处/引用。
 
+## 作为独立 Python 库使用
+
+- 要求 Python 3.10+。在使用方环境中安装：`python -m pip install -e ../llm_tfp`；Excel 功能使用 `python -m pip install -e "../llm_tfp[excel]"`。也可构建 wheel 后独立安装，无须保留相邻目录。
+- 公开接口：`from llm_tfp import Results, Result, EvaluateResult, Paper, CitationHandler, pdDataFrame2excel`。核心依赖仅 NumPy、pandas；Excel、Zotero 同步、预测实验分别使用 `excel`、`zotero`、`research` 可选依赖。
+- 原始源码 `utils/` 通过标准打包配置映射为 `llm_tfp`，避免安装全局 `utils`、`prompt` 或 `main` 模块；原来的 `python main.py` 和 `from utils.baselines import Results` 仍可在本仓库使用，同一套源码维护两种入口。
+- wheel 包含公开基准 CSV、引用键、论文元数据和 CCF 快照。`v3.csv`、`gwnet_rag.csv` 为本地实验结果，不随库分发；原脚本的 v3 场景仍从本仓库读取。
+- `Result.evaluateResult.mape` 不自动换算。论文 CSV / 展示使用百分数；BasicTS 的 MAPE 比例须在构造结果时乘 100。`EvaluateResult.from_predictions()` 兼容原预测评估，返回比例并按需加载实验依赖。
+
+```python
+from llm_tfp import Results, pdDataFrame2excel
+
+results = Results.get_baseline_results().flit(datasets=['SD'], tags='2019')
+print(results.to_latex_table(datasets=['SD']))
+pdDataFrame2excel(results.dataset_view(['SD']), 'comparison.xlsx')
+```
+
+- BasicTS 看板通过 `scripts.board.llm_tfp_export` 适配 SQLite 任务结果，使用正常导入，不改 `sys.path`，不调用本项目的 `main.py`，也不要求 Torch 或 LLM API 凭据。
+- 安装后可在任意工作目录运行 `python -m unittest discover -s <本项目绝对路径>/tests -v` 检查公共接口、打包数据与可选依赖隔离。
+
 ## 项目结构
 
 包依赖参见 `requirements.txt`。

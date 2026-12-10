@@ -111,6 +111,7 @@ def pdDataFrame2excel(df: DataFrame, path, index_header='model', best='min', sec
         r = first_data_row + offset
         name = _clean_cite(ws.cell(row=r, column=1), str(idx))
         name_cell = ws.cell(row=r, column=1, value=name)
+        name_cell.data_type = 's'
         if bold_index and idx in bold_index:
             name_cell.font = Font(bold=True)
         widths[1] = max(widths[1], _disp_width(name))
