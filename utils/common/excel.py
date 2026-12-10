@@ -53,9 +53,7 @@ def _clean_cite(cell, text: str) -> str:
     return CITE_RE.sub('', text).strip()
 
 
-def pdDataFrame2excel(df: DataFrame, path, index_header='model', best='min', second=True,
-                      number_format='0.000', width_pad=2, sheet_name='baselines',
-                      bold_index: set = None) -> Path:
+def pdDataFrame2excel(df: DataFrame, path, index_header='model', best='min', second=True, number_format='0.000', width_pad=2, sheet_name='baselines', bold_index: set = None, *, row_labels: DataFrame = None, hidden_labels=()) -> Path:
     '''DataFrame 导出为样式化 Excel 表格，返回写入路径。
 
     - 双表头：MultiIndex 列渲染为两行——首行数据集名横向合并、次行 metric 名，
@@ -69,9 +67,26 @@ def pdDataFrame2excel(df: DataFrame, path, index_header='model', best='min', sec
     - 冻结前两行与首列，便于下拉浏览时表头与模型名可见。
     - 引用批注：正文中的 \\cite{T-xxx} 摘除后写为该单元格的 Excel 批注（内容为 T-xxx）。
     数值单元格写 float 并套用 number_format（如 '0.000' 对应 3 位小数），缺失写空单元格。
+    - row_labels：可选的多列行标识 DataFrame，按唯一索引与 df 对齐；显示值允许重复，保留原标量类型且不参与最优/次优比较。省略时沿用单列索引。
+    - hidden_labels：默认隐藏的行标识列名，例如运行编号；隐藏只影响展示，不删除数据。冻结到全部行标识列之后。
     '''
     if df.columns.nlevels > 2:
         raise ValueError(f'仅支持 1~2 层列索引，收到 {df.columns.nlevels} 层')
+    if row_labels is None:
+        labels = DataFrame({index_header: [str(idx) for idx in df.index]}, index=df.index)
+    else:
+        if not isinstance(row_labels, DataFrame) or not row_labels.shape[1]:
+            raise ValueError('row_labels 必须为至少包含一列的 DataFrame')
+        if not df.index.is_unique or not row_labels.index.is_unique or not row_labels.columns.is_unique:
+            raise ValueError('指标与 row_labels 的行索引及标识列名必须唯一；显示值可以重复')
+        if not df.index.isin(row_labels.index).all():
+            raise ValueError('row_labels 缺少部分指标行的标识')
+        labels = row_labels.reindex(df.index)
+    hidden_labels = set(hidden_labels)
+    if not hidden_labels.issubset(labels.columns):
+        raise ValueError('hidden_labels 包含不存在的行标识列')
+    label_count = labels.shape[1]
+    data_column = label_count + 1
     multi = df.columns.nlevels == 2
     cols = list(df.columns)
     first_data_row = 3 if multi else 2
@@ -82,40 +97,50 @@ def pdDataFrame2excel(df: DataFrame, path, index_header='model', best='min', sec
     ws.title = sheet_name
 
     # ---- 表头（先写值后合并，合并区域的非左上角单元格是只读 MergedCell）----
-    ws.cell(row=1, column=1, value=index_header)
-    widths = {1: _disp_width(index_header)}
+    widths = {}
     merges = []
+    for column, name in enumerate(labels.columns, start=1):
+        cell = ws.cell(row=1, column=column, value=str(name))
+        cell.data_type = 's'
+        widths[column] = _disp_width(name)
+        if multi:
+            merges.append((1, column, 2, column))
     if multi:
-        merges.append((1, 1, 2, 1))  # 左上角纵向合并两行
         seg = 0
         for end in range(len(cols) + 1):
             if end == len(cols) or cols[end][0] != cols[seg][0]:
                 if end - seg == 1:  # 单 metric 的组：组名纵向占两行
-                    merges.append((1, seg + 2, 2, seg + 2))
+                    merges.append((1, seg + data_column, 2, seg + data_column))
                 else:
-                    merges.append((1, seg + 2, 1, end + 1))
-                ws.cell(row=1, column=seg + 2, value=cols[seg][0])
+                    merges.append((1, seg + data_column, 1, end + label_count))
+                ws.cell(row=1, column=seg + data_column, value=cols[seg][0])
                 for j in range(seg, end):
-                    ws.cell(row=2, column=j + 2, value=cols[j][1])
-                    widths[j + 2] = _disp_width(cols[j][1])
+                    ws.cell(row=2, column=j + data_column, value=cols[j][1])
+                    widths[j + data_column] = _disp_width(cols[j][1])
                 seg = end
     else:
         for j, col in enumerate(cols):
-            ws.cell(row=1, column=j + 2, value=str(col))
-            widths[j + 2] = _disp_width(str(col))
+            ws.cell(row=1, column=j + data_column, value=str(col))
+            widths[j + data_column] = _disp_width(str(col))
     for r1, c1, r2, c2 in merges:
         ws.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
 
     # ---- 数据 ----
     for offset, (idx, row) in enumerate(df.iterrows()):
         r = first_data_row + offset
-        name = _clean_cite(ws.cell(row=r, column=1), str(idx))
-        name_cell = ws.cell(row=r, column=1, value=name)
-        name_cell.data_type = 's'
+        for c, value in enumerate(labels.iloc[offset], start=1):
+            cell = ws.cell(row=r, column=c)
+            if isna(value):
+                cell.value = None
+            elif isinstance(value, str):
+                cell.value = _clean_cite(cell, value)
+                cell.data_type = 's'
+            else:
+                cell.value = value
+            widths[c] = max(widths[c], _disp_width('' if cell.value is None else cell.value))
         if bold_index and idx in bold_index:
-            name_cell.font = Font(bold=True)
-        widths[1] = max(widths[1], _disp_width(name))
-        for c, col in enumerate(cols, start=2):
+            ws.cell(row=r, column=1).font = Font(bold=True)
+        for c, col in enumerate(cols, start=data_column):
             v = _to_num(row[col])
             if v is None:
                 cell = ws.cell(row=r, column=c)
@@ -127,7 +152,7 @@ def pdDataFrame2excel(df: DataFrame, path, index_header='model', best='min', sec
 
     # ---- 最优 / 次优标注 ----
     if best is not None:
-        for c, col in enumerate(cols, start=2):
+        for c, col in enumerate(cols, start=data_column):
             nums = [n for n in (_to_num(v) for v in df[col]) if n is not None]
             if not nums:
                 continue
@@ -142,13 +167,13 @@ def pdDataFrame2excel(df: DataFrame, path, index_header='model', best='min', sec
 
     # ---- 表头样式 / 边框 / 冻结 / 列宽 ----
     for r in range(1, first_data_row):
-        for c in range(1, len(cols) + 2):
+        for c in range(1, len(cols) + data_column):
             cell = ws.cell(row=r, column=c)
             cell.font = Font(bold=True)
             cell.alignment = HEADER_ALIGN
             cell.border = BORDER
 
-    last_col = len(cols) + 1
+    last_col = len(cols) + label_count
     last_row = first_data_row + len(df) - 1
     if multi:
         # 竖向分隔线：各组首列左侧，贯穿表头到表尾；首组左侧即 model 列与第一个数据集的分隔
@@ -156,7 +181,7 @@ def pdDataFrame2excel(df: DataFrame, path, index_header='model', best='min', sec
         for end in range(len(cols) + 1):
             if end == len(cols) or cols[end][0] != cols[seg][0]:
                 for r in range(1, last_row + 1):
-                    _add_border(ws.cell(row=r, column=seg + 2), left=THIN)
+                    _add_border(ws.cell(row=r, column=seg + data_column), left=THIN)
                 seg = end
     # 整个表格外圈边框
     for c in range(1, last_col + 1):
@@ -166,9 +191,11 @@ def pdDataFrame2excel(df: DataFrame, path, index_header='model', best='min', sec
         _add_border(ws.cell(row=r, column=1), left=THIN)
         _add_border(ws.cell(row=r, column=last_col), right=THIN)
 
-    ws.freeze_panes = f'B{first_data_row}'
+    ws.freeze_panes = f'{get_column_letter(data_column)}{first_data_row}'
     for c, w in widths.items():
         ws.column_dimensions[get_column_letter(c)].width = max(w + width_pad, 6)
+    for column, name in enumerate(labels.columns, start=1):
+        ws.column_dimensions[get_column_letter(column)].hidden = name in hidden_labels
 
     dest = Path(path)
     wb.save(dest)
