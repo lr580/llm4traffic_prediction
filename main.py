@@ -72,10 +72,12 @@ def run_baseline_view(case: str, fmt: str = None, output: str = '-',
         results = Results.merge(results, Results.from_csv(str(cfg['merge_csv'])))
     style = name_style or cfg.get('name_style', 'plain')
     papers = [paper_meta.get(r.model, Paper(r.model)) for r in results]  # 渲染前快照，与 results 顺序对应
-    if style == 'cite':                     # Model \cite{T-xxx}（render 默认 formatter）
-        CitationHandler.render(results, externalCite=extCite)
-    elif style == 'paper':                  # Model (VENUE YEAR) \cite{T-xxx}；venue/year 缺失自动降级
-        CitationHandler.render(results, formatter=Paper.display, externalCite=extCite)
+    alias = cfg.get('alias')
+    formatter = {'cite': Paper.display_cite, 'paper': Paper.display, 'plain': lambda p: p.model}[style]
+    if alias:  # alias 在渲染期按裸模型名替换，引用与 venue/year 仍由 formatter 追加
+        formatter = CitationHandler.alias_formatter(alias, formatter)
+    if alias or style != 'plain':  # plain 且无 alias 时不渲染，保持旧行为
+        CitationHandler.render(results, formatter=formatter, externalCite=extCite)
     if cfg.get('printSOTA'):
         results.printSOTA()
     if fmt == 'latex':

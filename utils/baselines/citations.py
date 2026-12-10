@@ -11,6 +11,7 @@ Paper          : results.py 的论文条目 dataclass；paper() 查表构建，r
 from __future__ import annotations
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
@@ -254,6 +255,21 @@ class CitationHandler:
             return
         with open(PAPERS_PATH, 'r', encoding='utf-8') as f:
             CitationHandler.paper_data = json.load(f)
+
+    @staticmethod
+    def alias_formatter(alias: dict, formatter: Callable[[Paper], str] = Paper.display_cite):
+        '''返回一个 formatter：先把 Paper.model 换成 alias 里的显示名，再交给 formatter 渲染。
+
+        alias 的 key 是裸模型名（Paper.model），cite / paper 风格下无需解析显示名；
+        引用键与 venue / year 不变，仍由 formatter 追加。
+        例：fmt = CitationHandler.alias_formatter({'STGCN': 'STGCN+'}, Paper.display)
+            fmt(paper('STGCN')) -> 'STGCN+ (IJCAI 2018) \\cite{T-28}'
+        '''
+        alias = dict(alias or {})
+
+        def display(paper: Paper) -> str:
+            return formatter(replace(paper, model=alias.get(paper.model, paper.model)))
+        return display
 
     @staticmethod
     def render(results: Results, formatter: Callable[[Paper], str] = Paper.display_cite,

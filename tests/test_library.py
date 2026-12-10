@@ -68,6 +68,20 @@ assert CitationHandler.paper('STGCN').cite == 'T-28'
                                     capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_alias_formatter_renames_bare_model_and_keeps_metadata(self):
+        from llm_tfp import CitationHandler, Paper
+        formatter = CitationHandler.alias_formatter({'STGCN': 'STGCN+'}, Paper.display)
+        self.assertEqual(formatter(CitationHandler.paper('STGCN')), 'STGCN+ (IJCAI 2018) \\cite{T-28}')
+        self.assertEqual(formatter(CitationHandler.paper('HA')), 'HA')
+
+    def test_render_with_alias_formatter_updates_models(self):
+        from llm_tfp import CitationHandler, Paper, Results
+        results = Results.get_baseline_results().flit(datasets=['SD'], tags='2019', horizons=[-1], inLen=12, outLen=12)
+        CitationHandler.render(results, formatter=CitationHandler.alias_formatter({'STGCN': 'STGCN+'}, Paper.display_cite))
+        models = {result.model for result in results}
+        self.assertIn('STGCN+ \\cite{T-28}', models)
+        self.assertNotIn('STGCN \\cite{T-28}', models)
+
 
 if __name__ == '__main__':
     unittest.main()

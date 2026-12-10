@@ -22,12 +22,11 @@ print(results.to_latex_table(datasets=['SD']))
 pdDataFrame2excel(results.dataset_view(['SD']), 'comparison.xlsx')
 ```
 
-- BasicTS 看板通过 `scripts.board.llm_tfp_export` 适配 SQLite 任务结果，使用正常导入，不改 `sys.path`，不调用本项目的 `main.py`，也不要求 Torch 或 LLM API 凭据。
 - 安装后可在任意工作目录运行 `python -m unittest discover -s <本项目绝对路径>/tests -v` 检查公共接口、打包数据与可选依赖隔离。
 
 ## 项目结构
 
-包依赖参见 `requirements.txt`。
+包依赖以 `pyproject.toml` 为准（核心仅 NumPy、pandas，另有 `excel` / `zotero` / `research` 可选依赖）；`requirements.txt` 是全量开发/实验环境（含 Torch 等），不是安装本库的必需依赖。
 
 项目入口 `main.py`（从仓库根目录运行）：
 
@@ -35,7 +34,7 @@ pdDataFrame2excel(results.dataset_view(['SD']), 'comparison.xlsx')
 - `--case {LargeST,PEMS0x,v3}` 切换场景
 - `--format {df,latex,excel}` 输出形式，不传时按场景配置（`LargeST` / `PEMS0x` 默认 `excel`，`v3` 默认 `df`）
 - `--format latex` 输出 LaTeX 表格行，`--output table.tex` 写文本文件
-- `--format excel` 导出样式化 Excel（双表头合并单元格、列宽自适应、每列最优加粗 / 次优下划线斜体、数据集分组竖线 + 外圈边框），默认写 `{场景}_view.xlsx`，可用 `--output` 指定路径；单元格正文中的 `\cite{T-xxx}` 引用标记自动摘除并转写为该单元格的 Excel 批注（内容为 `T-xxx`）
+- `--format excel` 导出样式化 Excel（双表头合并单元格、列宽自适应、每列最优加粗 / 次优下划线斜体、数据集分组竖线 + 外圈边框），默认写 `{场景}_view.xlsx`，可用 `--output` 指定路径；单元格正文中的 `\cite{T-xxx}` 引用标记自动摘除并转写为该单元格的 Excel 批注（内容为 `T-xxx`）；场景 dict 可配 `alias={'裸模型名': '新名字'}`，经 `CitationHandler.alias_formatter` 在渲染期改名，引用与 venue/year 标注保留
 - `df` 格式下 `--output` 写纯文本文件
 - `excel` 输出中，CCF-A 论文对应模型的第一列模型名加粗，其余（含无元数据）保持常规字体；`latex` / `df` 输出不对模型名做任何斜体或加粗装饰
 - `--name-style {plain,cite,paper}` 模型名渲染：`plain` 原样 / `cite` 注入引用键 / `paper` 显示为 `Model (VENUE YEAR)` 再注入引用键，venue/year 有其一即标注、全缺时降级（默认按场景配置）
@@ -69,12 +68,12 @@ pdDataFrame2excel(results.dataset_view(['SD']), 'comparison.xlsx')
 
   - `log.py` 输出、日志、格式转换
   - `tex.py` 处理 LaTeX 格式转换的辅助函数
-  - `excel.py` DataFrame 导出样式化 Excel（合并表头、列宽自适应、最优/次优标注、`\cite{}` 转单元格批注）
+  - `excel.py` DataFrame 导出样式化 Excel（合并表头、列宽自适应、最优/次优标注、`\cite{}` 转单元格批注；`row_labels` 支持多列行标识，`hidden_labels` 可隐藏指定标识列）
 - `baselines/` 基准模型：历史平均基线实现、各论文公开结果的汇总对比，以及 LaTeX 引用与论文元数据管理
 
   - `abandoned/HA.py`，历史平均值，不同节点、不同时间片、星期的三维度的平均值用作预测
   - `results.py` 对基准模型结果进行多角度展示对比等；`Paper` dataclass 聚合模型名 / 引用键 / venue / 年份 / CCF 等级，`flit` 支持按论文元数据筛选
-  - `citations.py` 维护 LaTeX 引用，给结果注入引用；`paper()` 一次查表构建 `Paper`，`render` 配合 `Paper.display` 按显示名渲染
+  - `citations.py` 维护 LaTeX 引用，给结果注入引用；`paper()` 一次查表构建 `Paper`，`render` 配合 `Paper.display` 按显示名渲染，`alias_formatter()` 在渲染前按裸模型名替换显示名
   - `citations.json` 可自行更换的模型->引用映射表
   - `papers.json` 论文元数据快照（引用键 -> venue/year/CCF，空值字段省略），由 `CitationHandler.sync_from_zotero()` 从本地 Zotero API 分页拉取生成；运行时只读快照，Zotero 不可用或返回空结果时不会覆盖
   - `ccfA.json` / `ccfB.json` CCF 第七版（项目口径）A / B 类目录数据（缩写 -> 全称）
