@@ -3,8 +3,12 @@
 from importlib import import_module
 
 __version__ = '0.1.0'
-__all__ = ['EvaluateResult', 'Result', 'Results', 'Paper', 'CitationHandler', 'pdDataFrame2excel']
+__all__ = ['EvaluateResult', 'Result', 'Results', 'Paper', 'CitationHandler', 'pdDataFrame2excel', 'ComparisonConfig', 'Comparison', 'COMPARISON_CONFIGS']
 _EXPORTS = {
+    'ComparisonConfig': '.comparison',
+    'Comparison': '.comparison',
+    'COMPARISON_CONFIGS': '.comparison',
+
     'EvaluateResult': '.evaluation',
     'Result': '.baselines.results',
     'Results': '.baselines.results',

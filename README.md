@@ -6,23 +6,51 @@
 
 > 版权所有，如您需要使用本项目(如使用本文档提供的实验结果数据)，请标记出处/引用。
 
-## 作为独立 Python 库使用
+## 可复用的命名对比
 
-- 要求 Python 3.10+。在使用方环境中安装：`python -m pip install -e ../llm_tfp`；Excel 功能使用 `python -m pip install -e "../llm_tfp[excel]"`。也可构建 wheel 后独立安装，无须保留相邻目录。
-- 公开接口：`from llm_tfp import Results, Result, EvaluateResult, Paper, CitationHandler, pdDataFrame2excel`。核心依赖仅 NumPy、pandas；Excel、Zotero 同步、预测实验分别使用 `excel`、`zotero`、`research` 可选依赖。
-- 原始源码 `utils/` 通过标准打包配置映射为 `llm_tfp`，避免安装全局 `utils`、`prompt` 或 `main` 模块；原来的 `python main.py` 和 `from utils.baselines import Results` 仍可在本仓库使用，同一套源码维护两种入口。
-- wheel 包含公开基准 CSV、引用键、论文元数据和 CCF 快照。`v3.csv`、`gwnet_rag.csv` 为本地实验结果，不随库分发；原脚本的 v3 场景仍从本仓库读取。
-- `Result.evaluateResult.mape` 不自动换算。论文 CSV / 展示使用百分数；BasicTS 的 MAPE 比例须在构造结果时乘 100。`EvaluateResult.from_predictions()` 兼容原预测评估，返回比例并按需加载实验依赖。
+- 三个预设集中声明在 `utils/comparison.py`：`LargeST`、`PEMS0x`、`v3`。`main.py` 只解析命令行参数、调用及打印，原参数与默认文件名继续可用。
+- `ComparisonConfig` 保存筛选、数据集顺序、排序、显示名与引用、附加 CSV、输出格式和重复项规则；三个预设集中在 `COMPARISON_CONFIGS`，用 `COMPARISON_CONFIGS[key].with_overrides()` 取得独立副本，`with_overrides()` 覆盖顶层字段，`filters` 等映射整体替换。
+- `to_dict()` / `from_dict()` 可经 JSON 往返；`from_dict(data, base_dir=...)` 可按配置文件目录解析相对 CSV 路径。配置导入和列举不读取私有 CSV；执行时缺文件会明确报路径。
+- `Comparison` 首次取数建立实例快照，`prepare_results()` 生成保留原模型名的干净结果副本，`build_table()`、`to_latex()`、`export()` 共用排表口径。刷新数据时新建实例。传入 `results=已有Results` 后以它作为基础来源。
+- 基础来源先按 `filters` 筛选，再合并 `extra_csvs`；附加数据不套用基础来源的论文/标签筛选。`v3.csv` 仍为私有文件，不随 wheel 发布；独立安装时可覆盖 `extra_csvs` 指向本地文件。
+- 三个旧预设显式使用 `duplicate_policy='mean'`，保留原视图对同模型同数据集多条记录求均值的规则；新配置默认 `error`，别名碰撞也提示核对。数据集视图一次展示一个预测步，overall 使用 `horizons=[-1]`。
+- 三个旧预设保持降序 `ascending=False`；可覆盖为 True。MAPE 沿用结果库的百分数单位，转换 BasicTS 比例时仍由调用方乘 100。
+- 库方法返回数据、文本或导出路径，不打印。Excel 按需加载 `excel` 可选依赖，DataFrame/LaTeX 可独立使用。
 
 ```python
-from llm_tfp import Results, pdDataFrame2excel
+from llm_tfp import Comparison, COMPARISON_CONFIGS
 
-results = Results.get_baseline_results().flit(datasets=['SD'], tags='2019')
-print(results.to_latex_table(datasets=['SD']))
-pdDataFrame2excel(results.dataset_view(['SD']), 'comparison.xlsx')
+config = COMPARISON_CONFIGS['LargeST'].with_overrides()
+comparison = Comparison(config.with_overrides(name_style='plain', ascending=True))
+df = comparison.build_table()
+text = comparison.to_latex()
+comparison.export('comparison.xlsx', format='excel')
+saved_config = config.to_dict()
 ```
 
-- 安装后可在任意工作目录运行 `python -m unittest discover -s <本项目绝对路径>/tests -v` 检查公共接口、打包数据与可选依赖隔离。
+## JSON 对比快照
+
+- `comparison.export('comparison.json', format='json')` 导出完整快照；命令行支持 `python main.py --case LargeST --format json --output comparison.json`。省略 `--output` 时打印纯 JSON。
+- `Comparison.from_json(path)` 或 `Comparison.from_dict(data)` 恢复快照，之后可调用 `prepare_results()`、`build_table()`、`to_latex()` 或再次导出。恢复时使用快照中的结果、展示名和论文信息，不重新加载基线、私有 CSV 或当前论文目录，也不重新筛选。
+- 快照字段
+  - `schema='llm_tfp.comparison'`、`schema_version=1`：格式与版本。
+  - `config`：本次对比配置，保留来源路径用于追溯。
+  - `results`：未聚合、未改名的原始记录，字段沿用结果 CSV，包括模型、数据集、指标、划分、窗口、预测步、标签和 `source`。
+  - `units`：MAE/RMSE 使用原目标量单位，MAPE 固定按结果库的百分数约定保存；例如 12 表示 12%，重新读为 Results 时不再乘 100。
+  - `display_names`、`papers`：原模型名到展示名、论文引用及 CCF 等元数据的快照。
+  - `view.columns`、`view.rows`：排好序的矩阵，列为 `[数据集, 指标]`，每行包含展示模型名及对应数值数组。board 或其他页面可直接读取矩阵，也可使用原始记录重新排表。
+- 原始 `source` 原样保留，若来源中已有 run/seed/审计信息，不会被压成展示标签；快照不生成原数据中没有的任务身份。
+- 缺失指标与表格缺项使用 `null`；不写非标准 `NaN`，拒绝无穷值。读取时校验版本、单位、原始记录及矩阵一致性。`mean` 布局只影响矩阵，原始重复记录仍全部保存。
+
+```python
+from llm_tfp import Comparison, COMPARISON_CONFIGS
+
+comparison = Comparison(COMPARISON_CONFIGS['LargeST'])
+comparison.export('comparison.json', format='json')
+saved = Comparison.from_json('comparison.json')
+results = saved.prepare_results()
+df = saved.build_table()
+```
 
 ## 项目结构
 
@@ -32,7 +60,7 @@ pdDataFrame2excel(results.dataset_view(['SD']), 'comparison.xlsx')
 
 - `python main.py` 默认按 LargeST 场景导出 `LargeST_view.xlsx`（场景 dict 里配了 `format='excel'`）
 - `--case {LargeST,PEMS0x,v3}` 切换场景
-- `--format {df,latex,excel}` 输出形式，不传时按场景配置（`LargeST` / `PEMS0x` 默认 `excel`，`v3` 默认 `df`）
+- `--format {df,latex,excel,json}` 输出形式，不传时按场景配置（`LargeST` / `PEMS0x` 默认 `excel`，`v3` 默认 `df`）
 - `--format latex` 输出 LaTeX 表格行，`--output table.tex` 写文本文件
 - `--format excel` 导出样式化 Excel（双表头合并单元格、列宽自适应、每列最优加粗 / 次优下划线斜体、数据集分组竖线 + 外圈边框），默认写 `{场景}_view.xlsx`，可用 `--output` 指定路径；单元格正文中的 `\cite{T-xxx}` 引用标记自动摘除并转写为该单元格的 Excel 批注（内容为 `T-xxx`）；场景 dict 可配 `alias={'裸模型名': '新名字'}`，经 `CitationHandler.alias_formatter` 在渲染期改名，引用与 venue/year 标注保留
 - `df` 格式下 `--output` 写纯文本文件
@@ -113,6 +141,24 @@ pdDataFrame2excel(results.dataset_view(['SD']), 'comparison.xlsx')
 其它文档：
 
 - [可行性分析](docs/可行性分析.md)，包括对 API 调用的时空开销估算；本地部署 Qwen 小模型的准确率
+
+## 作为独立 Python 库使用
+
+- 要求 Python 3.10+。在使用方环境中安装：`python -m pip install -e ../llm_tfp`；Excel 功能使用 `python -m pip install -e "../llm_tfp[excel]"`。也可构建 wheel 后独立安装，无须保留相邻目录。
+- 公开接口：`from llm_tfp import Results, Result, EvaluateResult, Paper, CitationHandler, pdDataFrame2excel`。核心依赖仅 NumPy、pandas；Excel、Zotero 同步、预测实验分别使用 `excel`、`zotero`、`research` 可选依赖。
+- 原始源码 `utils/` 通过标准打包配置映射为 `llm_tfp`，避免安装全局 `utils`、`prompt` 或 `main` 模块；原来的 `python main.py` 和 `from utils.baselines import Results` 仍可在本仓库使用，同一套源码维护两种入口。
+- wheel 包含公开基准 CSV、引用键、论文元数据和 CCF 快照。`v3.csv`、`gwnet_rag.csv` 为本地实验结果，不随库分发；原脚本的 v3 场景仍从本仓库读取。
+- `Result.evaluateResult.mape` 不自动换算。论文 CSV / 展示使用百分数；BasicTS 的 MAPE 比例须在构造结果时乘 100。`EvaluateResult.from_predictions()` 兼容原预测评估，返回比例并按需加载实验依赖。
+
+```python
+from llm_tfp import Results, pdDataFrame2excel
+
+results = Results.get_baseline_results().flit(datasets=['SD'], tags='2019')
+print(results.to_latex_table(datasets=['SD']))
+pdDataFrame2excel(results.dataset_view(['SD']), 'comparison.xlsx')
+```
+
+- 安装后可在任意工作目录运行 `python -m unittest discover -s <本项目绝对路径>/tests -v` 检查公共接口、打包数据与可选依赖隔离。
 
 
 
