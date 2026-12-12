@@ -23,6 +23,8 @@ class ComparisonTests(unittest.TestCase):
         self.config = ComparisonConfig(key='example', filters={'tags': 'test', 'horizons': [-1]}, datasets=('SD',), sort_by=('SD', 'MAE'))
 
     def test_three_presets_are_independent_serializable_configs(self):
+        from llm_tfp.baselines import Comparison as BaselineComparison
+        self.assertIs(Comparison, BaselineComparison)
         self.assertEqual(tuple(COMPARISON_CONFIGS), ('LargeST', 'PEMS0x', 'v3'))
         for name in COMPARISON_CONFIGS:
             config = COMPARISON_CONFIGS[name].with_overrides()
@@ -49,7 +51,7 @@ class ComparisonTests(unittest.TestCase):
                 self.config.with_overrides(**changes)
 
     def test_injected_results_do_not_load_public_baselines_or_print(self):
-        with patch('llm_tfp.comparison.Results.get_baseline_results', side_effect=AssertionError('不应加载公开基线')), contextlib.redirect_stdout(io.StringIO()) as output:
+        with patch('llm_tfp.baselines.comparison.Results.get_baseline_results', side_effect=AssertionError('不应加载公开基线')), contextlib.redirect_stdout(io.StringIO()) as output:
             comparison = Comparison(self.config, results=self.source)
             self.assertEqual(len(comparison.prepare_results()), 2)
             self.assertEqual(comparison.build_table().loc['STGCN', ('SD', 'MAE')], 4.0)
@@ -152,7 +154,7 @@ class ComparisonTests(unittest.TestCase):
         payload = comparison.to_dict()
         expected = comparison.build_table()
         path.unlink()
-        with patch('llm_tfp.comparison.Results.get_baseline_results', side_effect=AssertionError('不应重新加载基线')), patch('llm_tfp.comparison.Results.from_csv', side_effect=AssertionError('不应重新读取 CSV')), patch('llm_tfp.comparison.CitationHandler.paper', side_effect=AssertionError('不应重新查询论文')):
+        with patch('llm_tfp.baselines.comparison.Results.get_baseline_results', side_effect=AssertionError('不应重新加载基线')), patch('llm_tfp.baselines.comparison.Results.from_csv', side_effect=AssertionError('不应重新读取 CSV')), patch('llm_tfp.baselines.comparison.CitationHandler.paper', side_effect=AssertionError('不应重新查询论文')):
             restored = Comparison.from_dict(payload)
             self.assertTrue(restored.build_table().equals(expected))
             self.assertEqual(restored.prepare_results().results[-1].split, '')

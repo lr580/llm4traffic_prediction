@@ -1,4 +1,17 @@
-"""命名对比配置与通用取数、排表、导出；导入模块不读结果文件或写文件。"""
+"""配置、执行并导出模型结果对比。
+
+ComparisonConfig 描述选数与排表规则，Comparison 在首次取数后缓存本次结果。
+COMPARISON_CONFIGS 中提供 LargeST、PEMS0x 和本地 v3 三份配置；导入模块不读 CSV、不写文件。
+已安装库可从 llm_tfp 或 llm_tfp.baselines 导入公开对象，源码入口位于本模块。
+常见调用：
+    comparison = Comparison(COMPARISON_CONFIGS['LargeST'])
+    results = comparison.prepare_results()
+    table = comparison.build_table()
+    comparison.export('comparison.json', format='json')
+    restored = Comparison.from_json('comparison.json')
+
+原始模型名与展示名分别保留。指标遵循结果库约定：MAE/RMSE 使用目标量单位，MAPE 使用百分数。
+"""
 from __future__ import annotations
 
 import json
@@ -11,10 +24,10 @@ from typing import NoReturn
 
 import pandas as pd
 
-from .baselines.citations import CitationHandler
-from .baselines.results import Paper, Result, Results
-from .evaluation import EvaluateResult
-from .common import bold_column_min_in_latex_table, pdDataFrame2excel, pdDataFrame2str
+from .citations import CitationHandler
+from .results import Paper, Result, Results
+from ..evaluation import EvaluateResult
+from ..common import bold_column_min_in_latex_table, pdDataFrame2excel, pdDataFrame2str
 
 
 JSON_SCHEMA = 'llm_tfp.comparison'
@@ -29,7 +42,13 @@ def _reject_json_constant(value) -> NoReturn:
 
 @dataclass(frozen=True)
 class ComparisonConfig:
-    """取预设或覆盖字段，都会深拷贝内部容器。"""
+    """一次结果对比的配置，不包含实验结果本身。
+
+    filters 只筛选基础来源，extra_csvs 在筛选之后追加；datasets 则控制最终表格的范围和顺序。
+    从注册表取配置后，建议调用 with_overrides() 获取独立副本，再调整本次条件。构造和覆盖会深拷贝内部容器；冻结字段绑定并不禁止直接修改字典内容。
+    to_dict()/from_dict() 用于保存和恢复配置；包含结果、展示名和矩阵的完整快照由 Comparison 的同名方法处理。
+    配置校验不检查附加文件是否存在；实际读取延迟到 prepare_results()。
+    """
 
     key: str
     """ 稳定名称，用于预设查找和默认导出文件名，不含路径分隔符。 """
@@ -38,30 +57,46 @@ class ComparisonConfig:
     description: str = ''
     """ 比较范围及解释限制，可为空。 """
     filters: dict = field(default_factory=lambda: {'split': '6:2:2', 'horizons': [-1]})
-    """ 基准结果的筛选条件，沿用 Results.flit 的字段。 """
+    """基础来源的筛选条件，支持 datasets、models、split、tags、inLen、outLen、horizons，以及 ccf、venues、year_range、include_unknown。
+    未指定 split 时使用 6:2:2，未知划分应显式设为 ''；horizons=[] 或 [-1] 表示 overall，每次最多选择一个预测步。
+    这些条件在合并 extra_csvs 前执行；论文筛选使用 external_cites 补充的元数据。
+    """
     datasets: tuple[str, ...] = ()
     """ 展示的数据集及顺序；空元组表示展示筛选后全部数据集。 """
     sort_by: tuple[str, str] | None = None
     """ 排序列，例如 ('SD', 'MAE')；None 表示沿用视图顺序。 """
     ascending: bool = False
-    """ 是否升序排列；默认 False，与原三个场景的降序一致。 """
+    """ 是否升序排列；默认 False。 """
     extra_csvs: tuple[Path, ...] = ()
-    """ 筛选基础结果后追加的 CSV，通常是用户自己的主模型结果；路径相对于调用时的工作目录。 """
+    """筛选基础结果后追加的 CSV，通常用于个人主模型；不再套用基础来源的 filters。
+    相对路径以执行时的工作目录为准，或在 from_dict(base_dir=...) 时指定基准目录；文件到 prepare_results() 才检查和读取。
+    """
     name_style: str = 'plain'
     """ 模型名格式：plain、cite 或 paper，分别表示原名、引用、论文信息及引用。 """
     aliases: dict[str, str] = field(default_factory=dict)
     """ 在展示时，模型名可以重映射为其他展示名。映射字典为 {模型名: 展示名} """
     external_cites: dict[str, str] = field(default_factory=dict)
-    """ 额外提供的模型引用键。 """
+    """模型名到额外论文引用键的映射，例如 {'ARIMA': 'O-64'}。
+    用于论文元数据筛选、展示引用和 Excel 模型名的 CCF 字体标注；不修改公开引用文件。
+    """
     default_format: str = 'df'
-    """ 默认导出格式：df、latex、excel 或 json。 """
+    """默认导出格式：df、latex、excel 或 json；export(format=...) 和命令行 --format 可临时覆盖。
+    df 为表格文本，json 保存配置及原始结果以便恢复；默认文件名由 key 和格式扩展名组成。
+    """
     latex_bold_best: bool = True
     """ 是否在 LaTeX 中加粗每列最小值，不改变 Excel 的原有样式规则。 """
     duplicate_policy: str = 'error'
-    """ 同模型、同数据集的多条结果如何排表：error 拒绝，mean 显式求均值。 """
+    """同展示模型名、同数据集出现多条结果时的处理方式：error 报错，mean 对所选记录求均值。
+    别名碰撞同样视为重复；mean 不代表按 seed 配对，也不按测试指标择优。三份旧预设显式使用 mean 保留原出表口径。
+    """
 
     def __post_init__(self) -> None:
-        """尽早检查配置，并将外部传入的可变容器与模板隔离。"""
+        """校验筛选、排表和输出字段，并复制内部容器。
+
+        未指定 split 时采用 6:2:2，未指定 horizons 时采用 overall；未知划分应显式填写空字符串。
+        数据集视图一次只接受一个预测步，展示数据集不能重复，排序指标限 MAE/MAPE/RMSE。
+        字段未知、类型错误或取值冲突时抛出 ValueError；本方法不读取配置所引用的 CSV。
+        """
         if not isinstance(self.key, str) or not self.key.strip() or any(char in self.key for char in '/\\') or self.key in ('.', '..'):
             raise ValueError('key 必须是非空名称，不能包含路径分隔符')
         if not isinstance(self.title, str) or not isinstance(self.description, str):
@@ -125,7 +160,12 @@ class ComparisonConfig:
         object.__setattr__(self, 'extra_csvs', tuple(Path(value) for value in self.extra_csvs))
 
     def to_dict(self) -> dict:
-        """生成可由 JSON 保存的独立字典，不携带运行结果或函数。"""
+        """返回可经 JSON 保存的配置字典，不包含结果。
+
+        datasets、sort_by、年份区间转换为列表，extra_csvs 中的 Path 转换为字符串。
+        返回值与当前配置的内部容器隔离，修改返回字典不会影响本对象；路径仍保留原来的相对或绝对形式。
+        如需连同原始记录和表格一起保存，使用 Comparison.to_dict() 或 export(format='json')。
+        """
         data = asdict(self)
         data['datasets'] = list(self.datasets)
         data['sort_by'] = list(self.sort_by) if self.sort_by is not None else None
@@ -136,7 +176,12 @@ class ComparisonConfig:
 
     @classmethod
     def from_dict(cls, data: dict, *, base_dir: str | Path | None = None) -> ComparisonConfig:
-        """校验保存的配置；提供 base_dir 时，以它解析附加文件的相对路径。"""
+        """从配置字典恢复对象，并按需解析相对文件路径。
+
+        data 必须包含 key，其余字段与构造参数相同；未知字段和非法取值抛出 ValueError。
+        base_dir 为配置文件所在目录时，相对 extra_csvs 路径以该目录为准；None 保留相对路径，执行时由当前工作目录解释。
+        此方法只恢复配置，不读取 CSV，也不恢复结果缓存。返回对象与传入字典隔离。
+        """
         if not isinstance(data, dict):
             raise ValueError('对比配置必须是字典')
         unknown = set(data) - {item.name for item in fields(cls)}
@@ -150,17 +195,34 @@ class ComparisonConfig:
         return config
 
     def with_overrides(self, **changes) -> ComparisonConfig:
-        """覆盖顶层字段并返回新配置；filters 等映射整体替换。"""
+        """返回覆盖指定顶层字段后的独立配置，并重新校验。
+
+        changes 使用构造字段名，例如 name_style='plain' 或 ascending=True。
+        filters、aliases 等映射整体替换，不做嵌套合并；只调整一个筛选项时可传 filters={**config.filters, 'models': ['STGCN']}。
+        返回对象及其内部容器均与原配置隔离，原配置或全局注册项不会被这次覆盖修改。
+        """
         data = self.to_dict()
         data.update(deepcopy(changes))
         return type(self).from_dict(data)
 
 
 class Comparison:
-    """用于执行对比配置，得到对比结果。数据首次用到才计算并缓存，每次返回的都是副本。"""
+    """按配置准备结果、生成表格并导出，供命令行和外部程序共用。
+
+    基础来源为传入的 Results；省略时使用库内公开基准。首次 prepare_results() 先按 filters 筛基础来源，再追加 extra_csvs，随后缓存本次结果。
+    prepare_results() 保留原模型名和来源，build_table() 才在副本上应用展示名、数据集范围、重复项策略及排序。库方法不打印，输出提示由命令行负责。
+    源文件或调用方数据变化后，如需重新取数，应新建 Comparison；当前实例和各次返回副本相互隔离。
+    MAPE 按百分数使用，例如 12 表示 12%；从 BasicTS 的比例指标构造 Results 时由调用方先乘 100，本类不会再换算。
+    JSON 快照包含原始结果、配置、展示信息和矩阵，from_json()/from_dict() 恢复时不依赖原文件。
+    """
 
     def __init__(self, config: ComparisonConfig, results: Results | None = None) -> None:
-        """显式传入 Results 时将其作为基础来源；None 才加载库内公开基准。"""
+        """建立一次对比，复制配置和可选的基础结果。
+
+        config 为 ComparisonConfig；results 为已有 Results，None 才表示使用库内公开基准。
+        传入 results 时不会暗中叠加公开基准，但配置中的 extra_csvs 仍会在筛选之后追加。
+        构造时复制调用方数据，不读取 CSV；传入类型不匹配时抛出 TypeError。
+        """
         if not isinstance(config, ComparisonConfig):
             raise TypeError('config 必须是 ComparisonConfig')
         if results is not None and not isinstance(results, Results):
@@ -172,7 +234,13 @@ class Comparison:
         self._display_names = None
 
     def prepare_results(self) -> Results:
-        """按配置筛选基础来源并追加 CSV，得到保留原模型名的干净结果副本；首次计算后缓存。"""
+        """准备并返回保留原模型名的原始结果副本。
+
+        处理顺序为：取得基础来源及论文信息，按 filters 筛选，再合并 extra_csvs。CCF、年份、标签等筛选只作用于基础来源，附加 CSV 不会被再次筛选。
+        附加来源通过 Results.merge 合并，仅移除整条内容完全一致的重复记录；同模型不同实验仍保留，是否求均值留到 build_table() 决定。
+        首次成功后缓存结果和基础来源的论文信息；后续调用不重读文件，每次返回深拷贝。字段 source、标签、划分与原始指标保留，模型名不加别名或引用。
+        缺少附加 CSV 时抛出 FileNotFoundError；CSV 解析错误由读取接口报告。MAPE 沿用百分数，不自动转换。
+        """
         if self._resolved is None:
             base = deepcopy(self._input) if self._input is not None else Results.get_baseline_results()
             paper_meta = {result.model: CitationHandler.paper(result.model, self.config.external_cites) for result in base}
@@ -189,7 +257,11 @@ class Comparison:
         return deepcopy(self._resolved)
 
     def _display(self) -> tuple[Results, list[Paper]]:
-        """在副本上渲染名称，同时保留与每条结果对应的原始论文元数据。"""
+        """生成展示副本及与每条结果一一对应的论文信息。
+
+        普通实例按 name_style 和 aliases 渲染模型名，供表格及 Excel 的 CCF 字体标注使用；原始缓存不变。
+        从 JSON 恢复的实例使用保存的展示名和论文信息，不查询当前引用目录，避免重新打开后标签变化。
+        """
         results = self.prepare_results()
         papers = [self._paper_meta.get(result.model, Paper(result.model)) for result in results]
         if self._display_names is not None:
@@ -204,7 +276,13 @@ class Comparison:
         return results, papers
 
     def build_table(self) -> pd.DataFrame:
-        """按相同配置排表；重复项在渲染后检查，避免展示别名碰撞后无意求均值。"""
+        """返回模型为行、数据集和指标为多级列的 pandas 表格。
+
+        先应用模型展示名，再按 datasets 限定范围并保留其顺序；指标列为 MAE、MAPE、RMSE，排序使用 sort_by 和 ascending。
+        duplicate_policy='error' 时，同展示模型名、同数据集出现多条记录会抛出 ValueError，别名碰撞也在这里发现。'mean' 按这些记录求均值，不自动挑测试成绩最好的一次，也不执行配对种子统计。
+        缺少的组合由 pandas 表示为缺失值；空选择返回空表。结果非空但指定排序列无结果时抛出 ValueError。
+        此方法返回新表，不改原始记录；数据准备及缓存规则见 prepare_results()。
+        """
         results, _ = self._display()
         visible = Results(results=[result for result in results if not self.config.datasets or result.dataset in self.config.datasets])
         records = visible.to_dataframe()
@@ -219,20 +297,40 @@ class Comparison:
         return frame
 
     def to_latex(self) -> str:
-        """将同一份 DataFrame 转为 LaTeX，沿用原最优值加粗和缺项显示。"""
+        """按 build_table() 的范围和排序返回 LaTeX 表格行文本。
+
+        latex_bold_best 为 True 时加粗各列最小值，缺失值显示为横线；返回正文行，不创建文件或打印。
+        需要写文件时使用 export(path, format='latex')，排表冲突与异常沿用 build_table()。
+        """
         text = pdDataFrame2str(self.build_table(), prefix='')
         if self.config.latex_bold_best:
             text = bold_column_min_in_latex_table(text)
         return text.replace('nan', '-')
 
     def _view_dict(self) -> dict:
-        """导出可直接排表的矩阵，缺失单元格使用标准 JSON 的 null。"""
+        """把展示表转换为 JSON 可用的列定义与数值矩阵。
+
+        columns 的每项为 [数据集, 指标]；rows 的每项含展示模型名 model 和与列顺序对应的 values。
+        缺失单元格转换为 None，序列化后为 null；原始重复记录由完整快照中的 results 另行保存。
+        """
         frame = self.build_table()
         values = frame.astype(object).where(frame.notna(), None).values.tolist()
         return {'columns': [list(column) for column in frame.columns], 'rows': [{'model': str(model), 'values': row} for model, row in zip(frame.index, values)]}
 
     def to_dict(self) -> dict:
-        """生成独立对比快照，保留原始记录、配置、来源、展示名与矩阵。"""
+        """返回包含数据的完整对比快照，供程序复用或持久化。
+
+        返回字典包含：
+            schema、schema_version：稳定的格式标识和版本，独立于 Python 模块存放路径。
+            config：配置字典，路径保留用于追溯。
+            results：未聚合、未改名的原始记录，字段沿用 Results.ORDERS；source 原样保留，不生成不存在的 run 或审计身份。
+            units：MAE/RMSE 使用目标量单位，MAPE 为 percent；12 表示 12%，恢复时不再乘 100。
+            display_names、papers：原模型名对应的展示名、引用及论文信息。
+            view：按配置生成的展示矩阵，columns 为 [数据集, 指标]，rows 包含 model 和 values。
+
+        原始缺失指标和矩阵缺项转换为 None；mean 布局只合并矩阵，results 仍保留各条原始记录。
+        返回容器不共享实例数据，本方法不写文件；严格 JSON 数值检查由 to_json() 执行。
+        """
         results = self.prepare_results()
         displayed, _ = self._display()
         records = results.to_dataframe()
@@ -242,12 +340,23 @@ class Comparison:
         return {'schema': JSON_SCHEMA, 'schema_version': JSON_SCHEMA_VERSION, 'units': dict(JSON_UNITS), 'config': self.config.to_dict(), 'results': records, 'display_names': display_names, 'papers': papers, 'view': self._view_dict()}
 
     def to_json(self, *, indent: int | None = 2) -> str:
-        """返回标准 JSON 文本；MAPE 使用结果库的百分数单位，禁止无穷值。"""
+        """把完整对比快照序列化为标准 JSON 文本，不写文件。
+
+        indent 默认为 2，None 表示不缩进；中文直接保留。字段定义及 MAPE 百分数约定见 to_dict()。
+        指标和矩阵中的缺失值写为 null；遇到无穷值等非标准 JSON 数值时抛出 ValueError，不输出 NaN/Infinity 常量。
+        文件导出使用 export(path, format='json')；若已取得文本，可先 json.loads()，再交给 Comparison.from_dict() 恢复。
+        """
         return json.dumps(self.to_dict(), ensure_ascii=False, indent=indent, allow_nan=False)
 
     @classmethod
     def from_dict(cls, data: dict) -> Comparison:
-        """恢复快照中的结果，不重新筛选、不读附加 CSV，也不更新论文信息。"""
+        """校验并恢复完整对比快照，返回可以再次排表或导出的 Comparison。
+
+        data 来自 Comparison.to_dict() 或 JSON 解析结果；仅接受当前 schema、版本及指标单位。
+        校验原始记录字段、有限指标、模型与展示信息对应关系，以及 view 与重新排表的内部一致性；不匹配时抛出 ValueError。缺失指标恢复为 NaN，历史数值型标签保留原值。
+        恢复过程不重跑 filters，不加载公开基准或 extra_csvs，也不查询当前论文目录；即使原 CSV 已不存在，仍能读取本次保存的结果。
+        返回的是保存时的数据快照；配置中的路径用于追溯。结构校验不替代原实验的运行审计。
+        """
         if not isinstance(data, dict) or data.get('schema') != JSON_SCHEMA or type(data.get('schema_version')) is not int or data['schema_version'] != JSON_SCHEMA_VERSION:
             raise ValueError('不支持的对比快照格式或版本')
         if data.get('units') != JSON_UNITS:
@@ -298,13 +407,26 @@ class Comparison:
 
     @classmethod
     def from_json(cls, path: str | Path) -> Comparison:
-        """从 UTF-8 JSON 文件恢复快照，拒绝非标准 NaN/Infinity 常量。"""
+        """读取 JSON 文件并恢复完整对比快照。
+
+        path 为文件路径，相对路径以当前工作目录为准；接受 UTF-8 和带 BOM 的 UTF-8。
+        文件需由 export(format='json') 或同格式程序生成，不是只有配置的字典。格式、单位和矩阵校验见 from_dict()；NaN/Infinity 常量会直接被拒绝。
+        返回实例可调用 prepare_results()、build_table()、to_latex() 和 export()，不会依赖原基线或私有 CSV。
+        文件访问异常沿用 OSError，JSON 语法错误及快照校验错误为 ValueError。
+        """
         data = json.loads(Path(path).read_text(encoding='utf-8-sig'), parse_constant=_reject_json_constant)
         return cls.from_dict(data)
 
 
     def export(self, path: str | Path | None = None, *, format: str | None = None) -> Path:
-        """把当前对比结果按指定格式写成文件，返回文件路径；仅 Excel 分支会加载 openpyxl。"""
+        """将当前对比写入文件并返回实际 Path，适合脚本和外部程序调用。
+
+        path 省略时按 key 生成当前目录下的 {key}_view 文件；format 省略时采用 config.default_format。
+        支持 df、latex、excel、json，对应默认扩展名 .txt、.tex、.xlsx、.json。Excel 会把显式路径扩展名改为 .xlsx；其他格式保留显式路径。
+        df 写表格文本，latex 写表格行，excel 沿用最优值/引用批注及 CCF 字体样式，json 写可独立恢复的完整快照。
+        父目录应已存在，同名文件会被覆盖；本方法不打印。写入内容使用本实例缓存，刷新源数据需新建实例。
+        只有 Excel 分支加载 openpyxl，缺依赖时抛出 ImportError；文件访问异常和排表、JSON 数值异常分别沿用相应接口。
+        """
         fmt = format or self.config.default_format
         if fmt not in ('df', 'latex', 'excel', 'json'):
             raise ValueError('format 必须是 df、latex、excel 或 json')
@@ -325,7 +447,7 @@ class Comparison:
         return destination
 
 
-BASELINES_DIR = Path(__file__).resolve().parent / 'baselines'
+BASELINES_DIR = Path(__file__).resolve().parent
 COMPARISON_CONFIGS = {
     'LargeST': ComparisonConfig(
         key='LargeST',

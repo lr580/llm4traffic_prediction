@@ -21,6 +21,7 @@ class LibraryTests(unittest.TestCase):
         resources = importlib.resources.files('llm_tfp.baselines')
         self.assertTrue(resources.joinpath('baselineResults.csv').is_file())
         self.assertTrue(resources.joinpath('papers.json').is_file())
+        self.assertTrue(resources.joinpath('comparison.py').is_file())
         direct_url = json.loads(distribution.read_text('direct_url.json') or '{}')
         # 可编辑安装只登记源码映射，普通 wheel 才登记每个打包文件。
         if direct_url.get('dir_info', {}).get('editable'):
@@ -28,6 +29,8 @@ class LibraryTests(unittest.TestCase):
         files = [str(path).replace(chr(92), '/') for path in distribution.files]
         self.assertTrue(any(path.endswith('llm_tfp/baselines/baselineResults.csv') for path in files))
         self.assertTrue(any(path.endswith('llm_tfp/baselines/papers.json') for path in files))
+        self.assertTrue(any(path.endswith('llm_tfp/baselines/comparison.py') for path in files))
+        self.assertFalse(any(path == 'llm_tfp/comparison.py' for path in files))
         self.assertFalse(any(path.startswith(('utils/', 'prompt/')) for path in files))
         self.assertFalse(any(path.endswith(('v3.csv', 'gwnet_rag.csv')) for path in files))
 
